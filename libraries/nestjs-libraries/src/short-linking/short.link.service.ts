@@ -32,6 +32,37 @@ const getProvider = (): ShortLinking => {
 export class ShortLinkService {
   static provider = getProvider();
 
+  // Trailing sentence punctuation and Markdown closers are legal URL
+  // characters, so the URL regexes can swallow them — `[text](https://a.com)`
+  // matches `https://a.com)` and replacing the whole match destroys the
+  // Markdown. Split such characters off and re-append them after replacement.
+  // A `)` is kept only when it closes a `(` inside the URL itself
+  // (e.g. wikipedia.org/wiki/Foo_(bar)).
+  private static splitTrailingPunctuation(url: string) {
+    let end = url.length;
+
+    while (end > 0) {
+      const char = url.charAt(end - 1);
+
+      if ('.,;:!?\'"'.includes(char)) {
+        end--;
+        continue;
+      }
+
+      if (char === ')') {
+        const body = url.slice(0, end);
+        if (body.split(')').length > body.split('(').length) {
+          end--;
+          continue;
+        }
+      }
+
+      break;
+    }
+
+    return { url: url.slice(0, end), trailing: url.slice(end) };
+  }
+
   askShortLinkedin(messages: string[]): boolean {
     if (ShortLinkService.provider.shortLinkDomain === 'empty') {
       return false;
@@ -67,8 +98,12 @@ export class ShortLinkService {
       /(https?:\/\/(?:www\.)?[-a-zA-Z0-9@:%._\+~#=]{1,256}\.[a-zA-Z0-9()]{1,6}\b(?:[-a-zA-Z0-9()@:%_\+.~#?&//=]*))/gm;
     return Promise.all(
       messages.map(async (text) => {
-        const urls = uniq(text.match(urlRegex));
-        if (!urls) {
+        const urls = uniq(
+          (text.match(urlRegex) || []).map(
+            (url) => ShortLinkService.splitTrailingPunctuation(url).url
+          )
+        );
+        if (!urls.length) {
           // No URLs found, return the original text
           return text;
         }
@@ -87,8 +122,13 @@ export class ShortLinkService {
           })
         );
 
-        // Replace the URLs in the text with their replacements
-        return text.replace(urlRegex, (url) => replacementMap[url]);
+        // Replace the URLs in the text with their replacements, keeping any
+        // punctuation the match swallowed
+        return text.replace(urlRegex, (match) => {
+          const { url, trailing } =
+            ShortLinkService.splitTrailingPunctuation(match);
+          return (replacementMap[url] || url) + trailing;
+        });
       })
     );
   }
@@ -101,8 +141,12 @@ export class ShortLinkService {
     const urlRegex = /https?:\/\/[^\s/$.?#].[^\s]*/g;
     return Promise.all(
       messages.map(async (text) => {
-        const urls = text.match(urlRegex);
-        if (!urls) {
+        const urls = uniq(
+          (text.match(urlRegex) || []).map(
+            (url) => ShortLinkService.splitTrailingPunctuation(url).url
+          )
+        );
+        if (!urls.length) {
           // No URLs found, return the original text
           return text;
         }
@@ -121,8 +165,13 @@ export class ShortLinkService {
           })
         );
 
-        // Replace the URLs in the text with their replacements
-        return text.replace(urlRegex, (url) => replacementMap[url]);
+        // Replace the URLs in the text with their replacements, keeping any
+        // punctuation the match swallowed
+        return text.replace(urlRegex, (match) => {
+          const { url, trailing } =
+            ShortLinkService.splitTrailingPunctuation(match);
+          return (replacementMap[url] || url) + trailing;
+        });
       })
     );
   }
